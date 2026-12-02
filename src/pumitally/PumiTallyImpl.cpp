@@ -161,7 +161,7 @@ static int timesAdapted = 0;
 
 void PumiTallyImpl::AccumulateBatchTally(const double normalization_factor) {
   p_pumi_particle_at_elem_boundary_handler->AccumulateBatchFlux(normalization_factor);
-  if (++timesAdapted == 2) adaptMesh();
+  if (++timesAdapted == 5) adaptMesh();
 #ifdef PUMI_MEASURE_TIME
   Kokkos::fence();
 #endif
@@ -231,7 +231,7 @@ void rebuildParticlesFromVariance(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, c
     Omega_h::Real elem_variance = 0.0;
     for (int i = 0; i < 4; ++i) elem_variance += vert_variance[verts[i]];
     elem_variance /= 4.0;
-    if (elem_variance > 0.999 && elem % 10 == 0) 
+    if (elem_variance > 0.9) 
       added_elements(Kokkos::atomic_fetch_add(&n_added(0), 1)) = elem;
     else if (elem_variance < 0.1) remove_from_element(elem) = 1;
   });
@@ -291,7 +291,7 @@ void adaptMeshToMetric(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, const Omega_
   auto vert_tally_fit = Omega_h::project_by_fit(&mesh, tally_mean);
   auto vert_gradiants = Omega_h::recover_gradients(&mesh, vert_tally_fit);
   auto max_abs_tally = Omega_h::get_max(mesh.comm(), Omega_h::fabs_each(tally_mean));
-  auto gradiant_metric = Omega_h::get_gradient_metrics(mesh.dim(), vert_gradiants, 0.01 * max_abs_tally);
+  auto gradiant_metric = Omega_h::get_gradient_metrics(mesh.dim(), vert_gradiants, 0.05 * max_abs_tally);
   auto variance_error = Omega_h::apply_isotropy(mesh.nverts(), gradiant_metric, OMEGA_H_ISO_LENGTH);
 
   // mesh.add_tag(mesh.dim(), "tally_mean", 1, tally_mean);
@@ -300,7 +300,7 @@ void adaptMeshToMetric(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, const Omega_
   // mesh.add_tag(Omega_h::VERT, "tally_gradiants", mesh.dim(), vert_gradiants);
   // mesh.add_tag(Omega_h::VERT, "tally_variance", 1, variance_error);
   // Omega_h::vtk::write_vtu("gradient_debug.vtu", &mesh);
-  // for (auto name : {"tally_fit", "tally_grad", "tally_grad_mag", "grad_target_h"})
+  // for (auto name : {"tally_mean", "tally_fit", "tally_average", "tally_gradiants", "tally_variance"})
   //   mesh.remove_tag(Omega_h::VERT, name);
   // mesh.remove_tag(mesh.dim(), "tally_mean");
 
@@ -311,7 +311,7 @@ void adaptMeshToMetric(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, const Omega_
     Omega_h::Real variance = 0;
     if (!Omega_h::are_close(vert_dev_avg[vert], 0)) variance = vert_dev_avg[vert] / vert_tally_avg[vert];
     variance = Kokkos::fabs(variance + variance_error[vert]);
-    variance = Kokkos::fmax(.001, Kokkos::fmin(2, variance)); //Left is coarsen limit, Right is refine limit
+    variance = Kokkos::fmax(.001, Kokkos::fmin(4, variance)); //Left is coarsen limit, Right is refine limit
     vert_variance[vert] = variance;
     scaled_metrics[vert] = metrics[vert] * variance;
   });
