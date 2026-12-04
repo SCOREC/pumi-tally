@@ -218,6 +218,7 @@ struct PumiTallyImpl {
 
   long double pumipic_tol = 1e-8;      //!< Geometric comparison tolerance
   bool is_pumipic_initialized = false; //!< State of array allocations
+  bool wrote_initial_particles = false; //!< Initial particle CSV written
   Omega_h::LO iter_count = 0; //!< Number of iterations for each move call
   double total_initial_weight =
       0.0; //!< Total is_initial_track weight (needed for normalization)

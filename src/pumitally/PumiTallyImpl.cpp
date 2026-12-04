@@ -58,6 +58,9 @@ PumiTallyImpl::PumiTallyImpl(const std::string &mesh_filename,
       ParticleTracer<PPParticle, pumitally::ParticleAtElemBoundary>>(
       *p_picparts, pumipic_ptcls.get(),
       *p_pumi_particle_at_elem_boundary_handler, 1e-8);
+
+  p_pumi_particle_at_elem_boundary_handler->FinalizeTallies(*p_picparts->mesh(), "before_movement");
+  p_pumi_particle_at_elem_boundary_handler->n_realizations = 0;
 }
 
 void PumiTallyImpl::CopyInitialPositionToBuffer(double *init_particle_positions,
@@ -66,6 +69,11 @@ void PumiTallyImpl::CopyInitialPositionToBuffer(double *init_particle_positions,
   assert(size == num_particles * 3);
   CopyLocationsToBuffer(init_particle_positions);
   MoveToInitialLocation();
+  // particles now sit at their source positions, before any tallied movement
+  if (!wrote_initial_particles) {
+    WriteParticlesToCSV("before_movement.csv");
+    wrote_initial_particles = true;
+  }
   // TODO Get total is_initial_track particle weight
 #ifdef PUMI_MEASURE_TIME
   Kokkos::fence();
@@ -231,7 +239,7 @@ void rebuildParticlesFromVariance(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, c
     Omega_h::Real elem_variance = 0.0;
     for (int i = 0; i < 4; ++i) elem_variance += vert_variance[verts[i]];
     elem_variance /= 4.0;
-    if (elem_variance > 0.9) 
+    if (elem_variance > 1.0) 
       added_elements(Kokkos::atomic_fetch_add(&n_added(0), 1)) = elem;
     else if (elem_variance < 0.1) remove_from_element(elem) = 1;
   });
@@ -308,12 +316,13 @@ void adaptMeshToMetric(Omega_h::Mesh &mesh, ParticleAdapt &p_adapt, const Omega_
   Omega_h::Write<Omega_h::Real> vert_variance(mesh.nverts(), "vert_variance");
   auto metrics = Omega_h::get_implied_isos(&mesh);
   Kokkos::parallel_for(mesh.nverts(), KOKKOS_LAMBDA(const Omega_h::LO vert) {
-    Omega_h::Real variance = 0;
-    if (!Omega_h::are_close(vert_dev_avg[vert], 0)) variance = vert_dev_avg[vert] / vert_tally_avg[vert];
-    variance = Kokkos::fabs(variance + variance_error[vert]);
-    variance = Kokkos::fmax(.001, Kokkos::fmin(4, variance)); //Left is coarsen limit, Right is refine limit
-    vert_variance[vert] = variance;
-    scaled_metrics[vert] = metrics[vert] * variance;
+    Omega_h::Real rel_error = 0;
+    if (!Omega_h::are_close(vert_dev_avg[vert], 0)) rel_error = vert_dev_avg[vert] / vert_tally_avg[vert];
+    rel_error = rel_error / 0.5; // refine above value and corsen below value
+    Omega_h::Real grad_error = variance_error[vert] / metrics[vert];
+    vert_variance[vert] = Kokkos::fmax(rel_error, grad_error);
+    vert_variance[vert] = Kokkos::fmax(.001, Kokkos::fmin(4, vert_variance[vert])); //Left is coarsen limit, Right is refine limit
+    scaled_metrics[vert] = metrics[vert] * vert_variance[vert];
   });
   rebuildParticlesFromVariance(mesh, p_adapt, Omega_h::Reals(vert_variance));
 
@@ -370,7 +379,7 @@ void PumiTallyImpl::adaptMesh() {
   printf("Mesh Adapted\n");
   std::unique_ptr<PPPS> adapted_particles = rebuildParticlesAfterAdaptation(mesh, p_adapt, ptcls);
   pumipic_ptcls = std::move(adapted_particles);
-  Omega_h::vtk::write_vtu("box_after_adapt.vtu", &mesh);
+  Omega_h::vtk::write_vtu("after_adaptation.vtu", &mesh);
   p_pumi_particle_at_elem_boundary_handler = std::make_unique<ParticleAtElemBoundary>(mesh.nelems(), pumipic_ptcls->capacity());
   p_picparts.reset();
   PartitionMesh();
